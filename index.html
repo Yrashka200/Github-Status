@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GitPulse — GitHub Status Monitor</title>
+  <meta name="description" content="Live availability monitoring for GitHub services, powered by the official GitHub Status API." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="#" aria-label="GitPulse home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M12 2.3a9.7 9.7 0 0 0-3.07 18.9c.49.09.67-.21.67-.47v-1.8c-2.72.59-3.29-1.16-3.29-1.16-.45-1.13-1.09-1.44-1.09-1.44-.89-.61.07-.6.07-.6.99.07 1.51 1.02 1.51 1.02.88 1.5 2.31 1.07 2.87.82.09-.64.34-1.07.62-1.32-2.17-.25-4.45-1.09-4.45-4.82 0-1.07.38-1.94 1.01-2.62-.1-.25-.44-1.24.1-2.59 0 0 .82-.26 2.69 1a9.3 9.3 0 0 1 4.9 0c1.87-1.26 2.69-1 2.69-1 .54 1.35.2 2.34.1 2.59.63.68 1.01 1.55 1.01 2.62 0 3.74-2.29 4.57-4.47 4.81.35.3.66.9.66 1.82v2.7c0 .26.18.57.68.47A9.7 9.7 0 0 0 12 2.3Z"/></svg>
+        </span>
+        <span>GitPulse</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary navigation">
+        <a class="active" href="#status">Status</a>
+        <a href="#history">History</a>
+        <a href="#report">Report</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="live-indicator" id="liveIndicator" title="Click to refresh now" style="cursor: pointer;">
+          <span></span> <em id="liveLabel">Connecting…</em>
+        </div>
+        <button class="icon-button" id="refreshBtn" type="button" aria-label="Refresh data" title="Refresh data">
+          <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>
+        </button>
+        <button class="icon-button" id="themeToggle" type="button" aria-label="Toggle theme">
+          <svg class="moon-icon" viewBox="0 0 24 24"><path d="M20.7 15.1A9 9 0 0 1 8.9 3.3 9 9 0 1 0 20.7 15Z"/></svg>
+          <svg class="sun-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.42 1.42M17.65 17.65l1.42 1.42M2 12h2M20 12h2M4.93 19.07l1.42-1.42M17.65 6.35l1.42-1.42"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero container" id="status">
+      <div>
+        <div class="eyebrow" id="overallEyebrow">
+          <span class="pulse-dot" id="pulseDot"></span> <span id="overallLabel">Checking GitHub status…</span>
+        </div>
+        <h1 id="heroTitle">GitHub is <span>loading status…</span></h1>
+        <p>Real-time availability monitoring across GitHub services, powered by the public GitHub Status API.</p>
+      </div>
+      <div class="last-update">
+        <span>Last updated</span>
+        <strong id="lastUpdated">Just now</strong>
+      </div>
+    </section>
+
+    <section class="container overview-grid" aria-label="Service overview">
+      <article class="metric-card">
+        <div class="metric-icon green">
+          <svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+        </div>
+        <div>
+          <span>Availability</span>
+          <strong id="metricAvailability">—</strong>
+        </div>
+        <div class="metric-trend" id="metricAvailabilityTrend"></div>
+      </article>
+      <article class="metric-card">
+        <div class="metric-icon">
+          <svg viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></svg>
+        </div>
+        <div>
+          <span>Services monitored</span>
+          <strong id="metricServices">—</strong>
+        </div>
+      </article>
+      <article class="metric-card">
+        <div class="metric-icon amber">
+          <svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+        </div>
+        <div>
+          <span>Active incidents</span>
+          <strong id="metricIncidents">—</strong>
+        </div>
+      </article>
+      <article class="metric-card">
+        <div class="metric-icon">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>
+        </div>
+        <div>
+          <span>Avg. resolution</span>
+          <strong id="metricResponse">—</strong>
+        </div>
+      </article>
+    </section>
+
+    <section class="container content-grid" id="history">
+      <div class="services-panel">
+        <div class="section-heading">
+          <div>
+            <h2>Service status</h2>
+            <p id="servicePanelSub">Recent uptime, derived from real status events</p>
+          </div>
+          <button class="select-button" type="button" id="rangeButton" title="Switch timeframe">
+            <span id="rangeLabel">90 days</span>
+            <svg viewBox="0 0 24 24"><path d="m8 10 4 4 4-4"/></svg>
+          </button>
+        </div>
+        <div class="service-list" id="serviceList">
+          <div class="service-skeleton">Loading real status data…</div>
+        </div>
+      </div>
+
+      <aside class="incident-panel">
+        <div class="section-heading incident-heading">
+          <div>
+            <h2>Recent activity</h2>
+            <p>Live incidents and maintenance</p>
+          </div>
+        </div>
+        <div class="activity-list" id="activityList">
+          <div class="service-skeleton">Loading…</div>
+        </div>
+        <button class="report-button" id="reportButton" type="button">
+          <svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg>
+          Report an issue
+        </button>
+      </aside>
+    </section>
+
+    <footer class="container footer" id="report">
+      <span>GitPulse Monitor</span>
+      <p>Independent status monitor · Data from githubstatus.com · Not affiliated with GitHub</p>
+      <div class="footer-links">
+        <a href="https://www.githubstatus.com/" target="_blank" rel="noopener">Source</a>
+        <a href="#">Privacy</a>
+      </div>
+    </footer>
+  </main>
+
+  <div class="modal-backdrop" id="modalBackdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+      <button class="modal-close" id="modalClose" type="button" aria-label="Close">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>
+      </button>
+      <div class="modal-icon"><svg viewBox="0 0 24 24"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9 2.6 17.2A2 2 0 0 0 4.3 20h15.4a2 2 0 0 0 1.7-2.8L13.7 3.9a2 2 0 0 0-3.4 0Z"/></svg></div>
+      <h2 id="modalTitle">Report a service issue</h2>
+      <p>Tell us what you are experiencing.</p>
+      <form id="reportForm">
+        <label>GitHub service
+          <select name="service" required>
+            <option value="">Select a service</option>
+            <option>GitHub.com</option><option>GitHub API</option><option>Git Operations</option>
+            <option>GitHub Actions</option><option>GitHub Packages</option><option>GitHub Pages</option>
+            <option>GitHub Codespaces</option><option>GitHub Copilot</option>
+          </select>
+        </label>
+        <label>Issue description
+          <textarea name="description" rows="4" placeholder="What happened?" required></textarea>
+        </label>
+        <div class="form-actions">
+          <button class="cancel-button" id="cancelButton" type="button">Cancel</button>
+          <button class="submit-button" type="submit">Submit report</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <div class="toast" id="toast" role="status">Report submitted successfully</div>
+
+  <script src="script.js"></script>
+</body>
+</html>
