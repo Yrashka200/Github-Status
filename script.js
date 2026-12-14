@@ -1,11 +1,24 @@
 const STATUS_API = "https://www.githubstatus.com/api/v2";
 const CACHE_KEY = "gitpulse-cache-v1";
+const CHECKS_KEY = "gitpulse-local-checks-v1";
 const CACHE_TTL = 60 * 1000; 
+const CHECK_TIMEOUT = 8000;
+const CHECK_HISTORY_LIMIT = 1440;
+const CHECK_SERVICES = [
+  { id: "github", name: "GitHub.com", url: "https://github.com/robots.txt" },
+  { id: "api", name: "GitHub API", url: "https://api.github.com/" },
+  { id: "raw", name: "Raw content", url: "https://raw.githubusercontent.com/github/gitignore/main/README.md" },
+  { id: "assets", name: "GitHub Assets", url: "https://github.githubassets.com/favicons/favicon.svg" },
+  { id: "gist", name: "GitHub Gist", url: "https://gist.github.com/" },
+  { id: "pages", name: "GitHub Pages", url: "https://github.io/" }
+];
 
-let currentRange = 90; // По умолчанию 90 дней
+let currentRange = 90; // Default range: 90 days
 
 const $ = (sel) => document.querySelector(sel);
 const el = (id) => document.getElementById(id);
+let checkHistory = JSON.parse(localStorage.getItem(CHECKS_KEY) || "{}");
+let checksRunning = false;
 
 const formatTime = (dateStr) => {
   if (!dateStr) return "—";
@@ -154,33 +167,19 @@ function render(summary, incidents, timestamp, opts = {}) {
   else if (tone === "red") el("heroTitle").innerHTML = `GitHub is <span>having a major outage.</span>`;
   else el("heroTitle").innerHTML = `GitHub status <span>unavailable.</span>`;
 
-  // Last Updated реальное время
+  // Show the actual update time.
   if (timestamp) {
     const timeStr = new Date(timestamp).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
     el("lastUpdated").textContent = opts.stale ? `Cached (${timeStr})` : `Today at ${timeStr}`;
   }
 
   // Metrics
-  el("metricServices").textContent = components.length;
+  el("metricServices").textContent = CHECK_SERVICES.length;
   const { map, dayKeys } = computeUptimeMap(incidentsList, currentRange);
-  
-  const avg = components.length
-    ? components.reduce((sum, c) => sum + uptimePercent(c.name, map, dayKeys), 0) / components.length
-    : 0;
-  el("metricAvailability").textContent = components.length ? `${avg.toFixed(2)}%` : "—";
 
   const activeCount = active.length;
   el("metricIncidents").textContent = activeCount;
   el("metricIncidents").style.color = activeCount ? "var(--amber)" : "var(--text)";
-
-  const resolved = incidentsList.filter((i) => i.resolved_at);
-  const avgResolveMs = resolved.length
-    ? resolved.reduce((s, i) => s + (new Date(i.resolved_at) - new Date(i.created_at)), 0) / resolved.length
-    : 0;
-  const avgHours = avgResolveMs / 3600000;
-  el("metricResponse").textContent = resolved.length
-    ? avgHours < 1 ? `${Math.round(avgResolveMs / 60000)} min` : `${avgHours.toFixed(1)} h`
-    : "—";
 
   // Service List
   const serviceList = el("serviceList");
@@ -192,7 +191,7 @@ function render(summary, incidents, timestamp, opts = {}) {
       const statusTone = status === "operational" ? "green" : status === "degraded_performance" ? "amber" : "red";
       const label = status === "operational" ? "Operational" : status === "degraded_performance" ? "Degraded" : status === "partial_outage" ? "Partial outage" : "Major outage";
 
-      // Отрисовка графиков исходя из выбранного диапазона
+      // Draw the chart for the selected range.
       const bars = dayKeys.map((k) => {
         const day = (map[c.name] || {})[k];
         const cls = day === "down" ? "red" : day === "degraded" ? "warning" : "";
@@ -218,7 +217,6 @@ function render(summary, incidents, timestamp, opts = {}) {
     }).join("");
   }
 
-  // Activity List
   const activity = el("activityList");
   const recent = [...incidentsList]
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
@@ -229,7 +227,7 @@ function render(summary, incidents, timestamp, opts = {}) {
   } else {
     activity.innerHTML = recent.map((inc) => {
       const isResolved = inc.status === "resolved" || !!inc.resolved_at;
-      const tone = isResolved ? "success" : "neutral";
+      const activityTone = isResolved ? "success" : "neutral";
       const icon = isResolved
         ? `<svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>`
         : `<svg viewBox="0 0 24 24"><path d="M12 8v4M12 16h.01"/><circle cx="12" cy="12" r="9"/></svg>`;
@@ -237,7 +235,7 @@ function render(summary, incidents, timestamp, opts = {}) {
       const comps = (inc.components || []).map((c) => c.name).join(", ") || "GitHub Services";
       return `
         <article class="activity-item">
-          <span class="activity-icon ${tone}">${icon}</span>
+          <span class="activity-icon ${activityTone}">${icon}</span>
           <div>
             <strong>${name}</strong>
             <p>${comps}</p>
@@ -249,7 +247,132 @@ function render(summary, incidents, timestamp, opts = {}) {
   }
 }
 
-// Инициализация переключателя периода
+function recentSamples(serviceId) {
+  const samples = checkHistory[serviceId];
+  if (!Array.isArray(samples)) return [];
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  return samples.filter((sample) =>
+    sample && typeof sample.at === "number" && sample.at >= cutoff &&
+    typeof sample.online === "boolean"
+  );
+}
+
+function renderLocalChecks() {
+  const serviceSamples = CHECK_SERVICES.map((service) => ({
+    service,
+    samples: recentSamples(service.id)
+  }));
+  const allSamples = serviceSamples.reduce((all, item) => all.concat(item.samples), []);
+  const successfulSamples = allSamples.filter((sample) => sample.online);
+  const availability = allSamples.length
+    ? (successfulSamples.length / allSamples.length) * 100
+    : null;
+  const responseTimes = allSamples
+    .filter((sample) => sample.online && Number.isFinite(sample.latency))
+    .map((sample) => sample.latency);
+
+  el("metricAvailability").textContent = availability === null ? "—" : `${availability.toFixed(2)}%`;
+  el("metricAvailabilityTrend").textContent = allSamples.length ? "Last 24 hours" : "No samples yet";
+  el("metricResponse").textContent = responseTimes.length
+    ? `${Math.round(responseTimes.reduce((sum, latency) => sum + latency, 0) / responseTimes.length)} ms`
+    : "—";
+
+  const list = el("checkList");
+  list.innerHTML = serviceSamples.map(({ service, samples }) => {
+    const latest = samples[samples.length - 1];
+    const uptime = samples.length
+      ? `${((samples.filter((sample) => sample.online).length / samples.length) * 100).toFixed(1)}%`
+      : "—";
+    const state = !latest ? "Not checked" : latest.online ? "Reachable" : latest.error;
+    const stateClass = !latest ? "neutral" : latest.online ? "success" : "failure";
+    const latency = latest && latest.online ? `${latest.latency} ms` : "—";
+
+    return `
+      <article class="check-row">
+        <div class="check-service">
+          <strong>${service.name}</strong>
+          <span class="check-state ${stateClass}">${state}</span>
+        </div>
+        <div class="check-values">
+          <span><strong>${latency}</strong> response</span>
+          <span><strong>${uptime}</strong> availability</span>
+        </div>
+      </article>
+    `;
+  }).join("");
+}
+
+async function probeService(service) {
+  const controller = new AbortController();
+  const startedAt = performance.now();
+  const timer = setTimeout(() => controller.abort(), CHECK_TIMEOUT);
+
+  try {
+    const response = await fetch(service.url, {
+      method: "GET",
+      mode: "no-cors",
+      signal: controller.signal,
+      cache: "no-store"
+    });
+    const latency = Math.round(performance.now() - startedAt);
+    const statusVisible = response.type !== "opaque";
+    const online = statusVisible ? response.ok : true;
+    return {
+      at: Date.now(),
+      online,
+      latency,
+      error: online ? "" : `HTTP ${response.status}`
+    };
+  } catch (error) {
+    return {
+      at: Date.now(),
+      online: false,
+      latency: null,
+      error: error.name === "AbortError" ? "Timed out" : "No response"
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function runLocalChecks() {
+  if (checksRunning) return;
+  checksRunning = true;
+  const button = el("runChecksButton");
+  button.disabled = true;
+  button.textContent = "Checking…";
+  el("checkSummary").textContent = "Testing GitHub endpoints from this browser…";
+
+  try {
+    const results = await Promise.all(CHECK_SERVICES.map(async (service) => ({
+      service,
+      sample: await probeService(service)
+    })));
+
+    for (const { service, sample } of results) {
+      const history = Array.isArray(checkHistory[service.id]) ? checkHistory[service.id] : [];
+      const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+      checkHistory[service.id] = [...history, sample]
+        .filter((entry) => entry.at >= cutoff)
+        .slice(-CHECK_HISTORY_LIMIT);
+    }
+
+    renderLocalChecks();
+    el("checkSummary").textContent = `Last checked at ${new Date().toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })} · stored locally`;
+    try {
+      localStorage.setItem(CHECKS_KEY, JSON.stringify(checkHistory));
+    } catch (error) {
+      console.error("[GitPulse] local check history could not be saved:", error);
+      el("checkSummary").textContent = "Checks complete, but browser storage is unavailable.";
+    }
+  } finally {
+    checksRunning = false;
+    button.disabled = false;
+    button.innerHTML = `<svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>Run local checks`;
+  }
+}
+
+// Initialize the time-range switcher.
 document.getElementById("rangeButton").addEventListener("click", () => {
   const ranges = [30, 60, 90];
   const nextIndex = (ranges.indexOf(currentRange) + 1) % ranges.length;
@@ -257,22 +380,23 @@ document.getElementById("rangeButton").addEventListener("click", () => {
   
   document.getElementById("rangeLabel").textContent = `${currentRange} days`;
   
-  // Перерисовываем данные из кэша без запроса к серверу
+  // Re-render cached data without another request.
   const cached = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
   if (cached) render(cached.summary, cached.incidents, cached.ts);
 });
 
-// Инициализация кнопки обновления
+// Initialize the refresh button.
 document.getElementById("refreshBtn").addEventListener("click", () => {
   el("refreshBtn").style.transform = "rotate(180deg)";
   setTimeout(() => el("refreshBtn").style.transform = "", 300);
   loadLiveData(true);
+  runLocalChecks();
 });
 
-// Клик по Live-индикатору тоже обновляет
+// Clicking the live indicator also refreshes the data.
 document.getElementById("liveIndicator").addEventListener("click", () => loadLiveData(true));
 
-// Тема
+// Theme controls.
 const themeToggle = el("themeToggle");
 if (localStorage.getItem("gitpulse-theme") === "dark") {
   document.documentElement.dataset.theme = "dark";
@@ -284,36 +408,13 @@ themeToggle.addEventListener("click", () => {
   localStorage.setItem("gitpulse-theme", next);
 });
 
-// Модальное окно
-const backdrop = el("modalBackdrop");
-const openModal = () => {
-  backdrop.hidden = false;
-  document.body.style.overflow = "hidden";
-  backdrop.querySelector("select").focus();
-};
-const closeModal = () => {
-  backdrop.hidden = true;
-  document.body.style.overflow = "";
-};
-el("reportButton").addEventListener("click", openModal);
-el("modalClose").addEventListener("click", closeModal);
-el("cancelButton").addEventListener("click", closeModal);
-backdrop.addEventListener("click", (e) => { if (e.target === backdrop) closeModal(); });
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && !backdrop.hidden) closeModal();
-});
+el("runChecksButton").addEventListener("click", runLocalChecks);
 
-el("reportForm").addEventListener("submit", (e) => {
-  e.preventDefault();
-  closeModal();
-  e.currentTarget.reset();
-  const toast = el("toast");
-  toast.classList.add("show");
-  setTimeout(() => toast.classList.remove("show"), 3000);
-});
-
-// Запуск
+// Start the monitors.
 setLiveState("connecting");
 loadLiveData().finally(() => {
   setInterval(() => loadLiveData(true), CACHE_TTL);
 });
+renderLocalChecks();
+runLocalChecks();
+setInterval(runLocalChecks, CACHE_TTL);
